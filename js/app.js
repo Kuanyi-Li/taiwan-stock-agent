@@ -544,6 +544,20 @@ const SIGNAL = {
   // 停損狀態另外標在損益欄和下單建議（stopLevel）。
   // 門檻：長線 −15% 停損評估、−25% 停損；短線 −8% 停損
   STOP: { long: { review: -15, stop: -25 }, short: { stop: -8 } },
+  // 停利同樣只標示、不改訊號：長線 +30% 停利評估；短線 +20% 停利
+  PROFIT: { long: { review: 30 }, short: { take: 20 } },
+  profitLevel(gainPct, mode = 'long') {
+    if (!(gainPct > 0)) return null;
+    if (mode === 'short') return gainPct >= this.PROFIT.short.take ? { level: 'take', label: '停利', threshold: this.PROFIT.short.take } : null;
+    return gainPct >= this.PROFIT.long.review ? { level: 'review', label: '停利評估', threshold: this.PROFIT.long.review } : null;
+  },
+  // 損益欄／下單建議要顯示的標籤（停損或停利，最多一個）
+  pnlTag(gainPct, mode = 'long') {
+    const s = this.stopLevel(gainPct, mode);
+    if (s) return { ...s, kind: 'stop' };
+    const p = this.profitLevel(gainPct, mode);
+    return p ? { ...p, kind: 'profit' } : null;
+  },
   stopLevel(gainPct, mode = 'long') {
     if (!(gainPct < 0)) return null;
     const t = mode === 'short' ? this.STOP.short : this.STOP.long;
@@ -552,16 +566,12 @@ const SIGNAL = {
     return null;
   },
   fromScore(score, gainPct, supportBreak, mode = 'long', vixOverride = null) {
-    gainPct = Math.max(0, gainPct); // 虧損由 stopLevel 另外標示，不影響訊號；獲利規則照舊
+    // gainPct 不再影響訊號：停損／停利由 pnlTag 另外標示（參數保留給呼叫端相容）
     const vixAdj = vixOverride != null ? vixOverride : (VIX.score || 0);
     const adjusted = score + vixAdj * 0.5;
     const isLong = mode === 'long';
 
     if (isLong) {
-      // 長線：停損門檻 -25%（-15% 只是觀察）
-      if (supportBreak && gainPct <= -25) return this.LEVELS[0]; // 跌破支撐且虧損>25%
-      if (gainPct <= -25)  return this.LEVELS[1];                // 虧損超過-25%才強賣
-      if (gainPct <= -15)  return this.LEVELS[2];                // -15% 建議減碼評估
       // 技術面訊號（±10 範圍）
       if (adjusted < 0)    return this.LEVELS[3];
       if (adjusted < 4)    return this.LEVELS[3];  // 長線偏中性也持有
@@ -572,12 +582,10 @@ const SIGNAL = {
 
     // 短線模式（±10 範圍）
     // ★ 獲利了結改為建議性（不強制 sell，改用 buy/hold 訊號）
-    if (supportBreak || gainPct <= -8) return this.LEVELS[0];
+    if (supportBreak) return this.LEVELS[0]; // 跌破支撐（技術面）
     if (adjusted <= -5)  return this.LEVELS[1];
     if (adjusted <= -2)  return this.LEVELS[2];
     if (adjusted < 2)    return this.LEVELS[3];
-    // 獲利但技術面仍偏多 → 繼續持有，不強制賣
-    if (gainPct >= 35)   return this.LEVELS[3];  // 達目標但顯示觀望（提示了結但不強制）
     if (adjusted < 5)    return this.LEVELS[4];
     if (adjusted < 7)    return this.LEVELS[5];
     return this.LEVELS[6];
@@ -605,19 +613,7 @@ const SIGNAL = {
       return { ...this.LEVELS[3], label:'分析中', short:'⏳ —' };
     }
 
-    // 無快取 → 純損益%估算
-    const gainPct = Math.max(0, stock.cost ? (stock.price - stock.cost) / stock.cost * 100 : 0); // 虧損另外標示
-    if (isLong) {
-      // 長線：停損門檻更寬
-      if (gainPct <= -15) return this.LEVELS[0];
-      if (gainPct <= -10) return this.LEVELS[2];
-      return { ...this.LEVELS[3], label:'待分析', short:'⚪ —' };
-    }
-    // 短線
-    if (gainPct <= -8)  return this.LEVELS[0];
-    if (gainPct <= -5)  return this.LEVELS[2];
-    if (gainPct >= 30)  return this.LEVELS[1];
-    if (gainPct >= 20)  return this.LEVELS[2];
+    // 無快取：損益不再決定訊號，等分析完成
     return { ...this.LEVELS[3], label:'待分析', short:'⚪ —' };
   },
 };
@@ -2554,13 +2550,14 @@ const Dashboard = {
       ppEl.className = 'num lg-pnlpct ' + pc;
       ppEl.textContent = `${pnlPct >= 0 ? '+' : '−'}${Math.abs(pnlPct).toFixed(1)}%` +
         (isUS ? ` ≈${r.pnl >= 0 ? '+' : '−'}${Math.abs(Math.round(r.pnl)).toLocaleString('en-US')}元` : '');
-      // 停損標籤：和買賣訊號分開顯示
-      const st = SIGNAL.stopLevel(pnlPct, APP.getStockMode(s.code));
+      // 停損／停利標籤：和買賣訊號分開顯示
+      const md = APP.getStockMode(s.code), st = SIGNAL.pnlTag(pnlPct, md);
       if (st) {
         const tag = document.createElement('span');
-        tag.className = `lg-stop ${st.level}`;
+        tag.className = `lg-stop ${st.kind} ${st.level}`;
         tag.textContent = st.label;
-        tag.title = `虧損 −${Math.abs(pnlPct).toFixed(1)}%，已達${APP.getStockMode(s.code) === 'short' ? '短線' : '長線'}${st.label}線 −${Math.abs(st.threshold)}%`;
+        const sg = v => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(v % 1 ? 1 : 0)}%`;
+        tag.title = `${st.kind === 'stop' ? '虧損' : '獲利'} ${sg(pnlPct)}，已達${md === 'short' ? '短線' : '長線'}${st.label}線 ${sg(st.threshold)}`;
         ppEl.appendChild(tag);
       }
     }
