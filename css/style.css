@@ -1842,3 +1842,5 @@ body .market-switch-btn.active { background: none; color: #000; }
 /* 總覽帳冊：損益欄的停損標籤 */
 .lg-stop { display: inline-block; font-size: 10px; line-height: 1.4; padding: 0 5px; margin-left: 6px; border: 1px solid var(--gold); color: var(--gold); vertical-align: 1px; white-space: nowrap; }
 .lg-stop.stop { border-color: var(--green-l); color: var(--green-l); }
+.lg-stop.profit.take { border-color: var(--red-l); color: var(--red-l); }
+.oa-lossoff.profit.take { color: var(--red-l); border-left-color: var(--red-l); }

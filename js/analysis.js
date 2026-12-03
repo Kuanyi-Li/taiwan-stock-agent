@@ -727,17 +727,20 @@ const ANALYSIS = {
     this._renderPriceRuler({ cur: curPrice, sl, tp, zone, cost: stock?.cost, isLong, support: ind.support, resistance: ind.resistance });
     const sub = document.getElementById('oa-sub');
     if (sub) sub.textContent = `${APP.activeSymbol || ''} ${APP.getActiveStock()?.name || ''} · ${isLong ? '長線' : '短線'}模式`;
-    // 停損狀態：和建議動作分開標示
+    // 停損／停利狀態：和建議動作分開標示
     const lo = document.getElementById('oa-lossoff');
     if (lo) {
       const g = stock?.cost ? (curPrice - stock.cost) / stock.cost * 100 : 0;
-      const st = SIGNAL.stopLevel(g, isLong ? 'long' : 'short');
+      const st = SIGNAL.pnlTag(g, isLong ? 'long' : 'short');
       lo.style.display = st ? '' : 'none';
-      lo.className = `oa-lossoff ${st?.level || ''}`;
+      lo.className = `oa-lossoff ${st ? st.kind + ' ' + st.level : ''}`;
       if (st) {
-        const m = v => `−${Math.abs(v)}%`;
-        const t = isLong ? `長線門檻 ${m(SIGNAL.STOP.long.review)} 評估、${m(SIGNAL.STOP.long.stop)} 停損` : `短線門檻 ${m(SIGNAL.STOP.short.stop)}`;
-        lo.textContent = `${st.level === 'stop' ? '已觸及停損線' : '已達停損評估線'}（−${Math.abs(g).toFixed(1)}%，${t}）`;
+        const m = v => `${v >= 0 ? '+' : '−'}${Math.abs(v)}%`, gs = `${g >= 0 ? '+' : '−'}${Math.abs(g).toFixed(1)}%`;
+        let t;
+        if (st.kind === 'stop') t = isLong ? `長線門檻 ${m(SIGNAL.STOP.long.review)} 評估、${m(SIGNAL.STOP.long.stop)} 停損` : `短線門檻 ${m(SIGNAL.STOP.short.stop)}`;
+        else t = isLong ? `長線門檻 ${m(SIGNAL.PROFIT.long.review)}` : `短線門檻 ${m(SIGNAL.PROFIT.short.take)}`;
+        const head = st.kind === 'stop' ? (st.level === 'stop' ? '已觸及停損線' : '已達停損評估線') : (st.level === 'take' ? '已達停利線' : '已達停利評估線');
+        lo.textContent = `${head}（${gs}，${t}）`;
       }
     }
 
@@ -926,38 +929,7 @@ const SELL = {
       ? APP.getStockMode(stock.code) === 'long'
       : true;
 
-    if (stock) {
-      const gainPct = Math.max(0, (currentPrice - stock.cost) / stock.cost * 100); // 虧損由停損標示另外處理，不進賣出引擎
-      if (isLong) {
-        // ★ 長線：基本面導向，價格停損只在極端情況
-        if (gainPct >= 100) {
-          signals.push({ label:`長線獲利+${gainPct.toFixed(1)}%`, desc:'已翻倍，可考慮分批了結部分（非強制）', urgency:'watch' });
-          urgency = this._esc(urgency, 'watch');
-        }
-        // 長線停損：-25% 才真正建議減碼（極端情況），-15% 只提示評估基本面
-        if (gainPct <= -25) {
-          signals.push({ label:`虧損${gainPct.toFixed(1)}%`, desc:'已達極端停損，建議評估基本面是否惡化並考慮減碼', urgency:'sell' });
-          urgency = this._esc(urgency, 'sell');
-        } else if (gainPct <= -15) {
-          signals.push({ label:`虧損${gainPct.toFixed(1)}%`, desc:'請確認基本面是否改變，若無變化繼續持有', urgency:'watch' });
-          urgency = this._esc(urgency, 'watch');
-        }
-      } else {
-        // ★ 短線：了結門檻最高 +35%，且為建議性（不強制）
-        if (gainPct >= 35) {
-          signals.push({ label:`獲利+${gainPct.toFixed(1)}%達目標`, desc:'已達短線目標，建議考慮了結，但可參考技術面決定', urgency:'watch' });
-          urgency = this._esc(urgency, 'watch');
-        } else if (gainPct >= 20) {
-          signals.push({ label:`獲利+${gainPct.toFixed(1)}%`, desc:'接近目標區間，可以開始留意了結時機', urgency:'watch' });
-          urgency = this._esc(urgency, 'watch');
-        }
-        // 短線停損維持 -6%
-        if (gainPct <= -6) {
-          signals.push({ label:`虧損${gainPct.toFixed(1)}%`, desc:'已觸及停損線，建議執行停損', urgency:'urgent' });
-          urgency = this._esc(urgency, 'urgent');
-        }
-      }
-    }
+    // 停損／停利不在賣出引擎判斷：由 SIGNAL.pnlTag 標在損益欄與下單建議
 
     // ★ 問題6: 技術指標部分，長線門檻更高
     if (isLong) {
