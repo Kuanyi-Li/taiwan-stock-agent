@@ -691,18 +691,24 @@ const ANALYSIS = {
 
     const curPrice = ind.last.c;
 
-    // ★ 問題6: 長線進場/停損/目標價範圍更寬
-    let suggestEntry, tp, sl;
-    if (isLong) {
-      suggestEntry = +(curPrice * 0.97).toFixed(1);   // 長線可以等回檔3%再買
-      tp = +(curPrice * 1.30).toFixed(1);              // 長線目標+30%
-      sl = +(curPrice * 0.85).toFixed(1);              // 長線停損-15%
-    } else {
-      const entryPct = adjScore >= 2 ? 0.99 : adjScore >= 1 ? 0.975 : 0.97;
-      suggestEntry = +(curPrice * entryPct).toFixed(1);
-      tp = +(curPrice * (adjScore >= 2 ? 1.12 : 1.08)).toFixed(1);
-      sl = +(curPrice * 0.94).toFixed(1);
-    }
+    // ★ 價位都要有固定依據，不再用「現價 × 固定比例」（那樣每天整組跟著股價平移，停損永遠碰不到）
+    //   進場區間：20 日均線 −2% ～ 20 日均線（回測月線）
+    //   防守價：長線 60 日均線、短線 20 日支撐（技術面出場參考）
+    //   停損／停利：持股依均價 × SIGNAL.STOP／PROFIT 門檻（和損益欄標籤同一套）
+    const r1 = v => +(+v).toFixed(v >= 100 ? 1 : 2);
+    const ma20 = ind.ma20 || curPrice;
+    const zoneHi = r1(ma20), zoneLo = r1(ma20 * 0.98);
+    const costBase = stock?.cost > 0 ? stock.cost : null;
+    const defByMA60 = isLong && costBase; // 長線持股用 60 日均線；短線與自選股用 20 日支撐
+    const defense = r1((defByMA60 ? ind.ma60 : ind.support) || ind.support || zoneLo);
+    const STP = SIGNAL.STOP[isLong ? 'long' : 'short'], PFT = SIGNAL.PROFIT[isLong ? 'long' : 'short'];
+    const costStop = costBase ? r1(costBase * (1 + STP.stop / 100)) : null;
+    const costReview = costBase && STP.review != null ? r1(costBase * (1 + STP.review / 100)) : null;
+    const costTake = costBase ? r1(costBase * (1 + (PFT.take ?? PFT.review) / 100)) : null;
+    // 下單計算用：現價在區間上方就掛區間上緣，否則用現價
+    const suggestEntry = curPrice > zoneHi ? zoneHi : r1(curPrice);
+    const sl = costStop ?? defense;
+    const tp = costTake ?? r1(ind.resistance || curPrice);
 
     const set = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
     const setHTML = (id, val) => { const el = document.getElementById(id); if (el) el.innerHTML = val; };
@@ -723,8 +729,8 @@ const ANALYSIS = {
       actionEl.style.color = actionColors[action] || 'var(--gold-l)';
     }
     setHTML('sig-action-desc', reasonHtml);
-    const zone = isLong ? [suggestEntry, curPrice] : [+(curPrice * 0.96).toFixed(1), +(curPrice * 1.002).toFixed(1)];
-    this._renderPriceRuler({ cur: curPrice, sl, tp, zone, cost: stock?.cost, isLong, support: ind.support, resistance: ind.resistance });
+    this._renderPriceRuler({ cur: curPrice, zone: [zoneLo, zoneHi], ma20, defense, defByMA60, isLong, cost: costBase, costStop, costReview, costTake,
+      resistance: ind.resistance, support: ind.support, takeLabel: PFT.take != null ? '停利' : '停利評估' });
     const sub = document.getElementById('oa-sub');
     if (sub) sub.textContent = `${APP.activeSymbol || ''} ${APP.getActiveStock()?.name || ''} · ${isLong ? '長線' : '短線'}模式`;
     // 停損／停利狀態：和建議動作分開標示
@@ -766,36 +772,68 @@ const ANALYSIS = {
   },
 
   // 價位尺：停損、均價、進場區間、現價、停利畫在同一條線上
-  _renderPriceRuler({ cur, sl, tp, zone, cost, isLong, support, resistance }) {
+  // 價位尺：每個價位都有固定依據，尺的範圍由這些價位決定（不以現價為中心）
+  _renderPriceRuler({ cur, zone, ma20, defense, defByMA60, isLong, cost, costStop, costReview, costTake, resistance, support, takeLabel }) {
     const el = document.getElementById('oa-ruler');
     if (!el || !(cur > 0)) return;
     const f = v => (+v).toLocaleString('en-US', { maximumFractionDigits: v >= 1000 ? 0 : v >= 100 ? 1 : 2 });
-    const span = tp - sl, lo = sl - span * 0.08, hi = tp + span * 0.08;
-    const X = v => (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * 100;
-    const pc = v => `${v >= cur ? '+' : '−'}${Math.abs((v / cur - 1) * 100).toFixed(1)}%`;
+    const held = cost > 0;
+    const pc = v => `${v >= cost ? '+' : '−'}${Math.abs(Math.round((v / cost - 1) * 100))}%`;
+    // 上排：均價、防守價、現價；下排：停損、停損評估、停利、進場區間、（自選股）壓力
+    const up = [], dn = [];
+    if (held) up.push({ v: cost, cls: 'cost', label: '你的均價' });
+    if (defense > 0) up.push({ v: defense, cls: 'def', label: '防守價', sub: defByMA60 ? '60日均線' : '20日支撐' });
+    up.push({ v: cur, cls: 'cur', label: '現價' });
+    if (held) {
+      dn.push({ v: costStop, cls: 'stop', label: '停損', sub: `均價 ${pc(costStop)}` });
+      if (costReview) dn.push({ v: costReview, cls: 'review', label: '停損評估', sub: `均價 ${pc(costReview)}` });
+      dn.push({ v: costTake, cls: 'take', label: takeLabel, sub: `均價 ${pc(costTake)}` });
+    } else if (resistance > 0) dn.push({ v: resistance, cls: 'res', label: '壓力', sub: '20日高點' });
+    dn.push({ v: (zone[0] + zone[1]) / 2, cls: 'zone-l', label: '進場區間', text: `${f(zone[0])} – ${f(zone[1])}`, sub: '20日均線 −2%～20日均線', noTick: true });
+
+    const all = [...up, ...dn].map(p => p.v).concat(zone).filter(v => v > 0);
+    let lo = Math.min(...all), hi = Math.max(...all);
+    const pad = (hi - lo) * 0.06 || hi * 0.02;
+    lo -= pad; hi += pad;
+    const X = v => (v - lo) / (hi - lo) * 100;
+    const W = el.clientWidth || 800;
+    // 估算標籤寬度（% of 尺寬），太靠近時錯開到第二層
+    const wPct = p => Math.max([...(p.text || f(p.v))].length * 9, [...p.label].length * 11, p.sub ? [...p.sub].length * 7.5 : 0) / W * 100 + 1.5;
+    const place = row => {
+      row.sort((a, b) => a.v - b.v);
+      const ends = [-1e9, -1e9];
+      row.forEach(p => {
+        const x = X(p.v), w = wPct(p);
+        p.shift = x - w / 2 < 0 ? '0%' : x + w / 2 > 100 ? '-100%' : '-50%';
+        const left = p.shift === '0%' ? x : p.shift === '-100%' ? x - w : x - w / 2;
+        p.lvl = left >= ends[0] ? 0 : left >= ends[1] ? 1 : 0;
+        ends[p.lvl] = left + w;
+      });
+    };
+    place(up); place(dn);
     let ticks = '';
     for (let i = 0; i <= 5; i++) ticks += `<i style="left:${i * 20}%"></i>`;
-    const pt = (v, cls, pos, label, extra = '', shift = '-50%') =>
-      `<div class="tk ${cls}" style="left:${X(v)}%"></div><div class="pt ${pos} ${cls}" style="left:${X(v)}%;transform:translateX(${shift})">${pos === 'up' ? `<small>${label}</small><strong class="num">${f(v)}</strong>` : `<strong class="num">${f(v)}</strong><small>${label}</small>${extra ? `<em>${extra}</em>` : ''}`}</div>`;
     let html = `<div class="line"></div>${ticks}<div class="zone" style="left:${X(zone[0])}%;width:${Math.max(1.2, X(zone[1]) - X(zone[0]))}%"></div>`;
-    html += pt(sl, 'sl', 'dn', '停損', pc(sl));
-    html += pt(tp, 'tp', 'dn', '停利', pc(tp));
-    html += `<div class="pt dn zone-l" style="left:${(X(zone[0]) + X(zone[1])) / 2}%;transform:translateX(-50%)"><strong class="num">${f(zone[0])} – ${f(zone[1])}</strong><small>進場區間</small></div>`;
-    // 均價和現價都標在上方；靠太近時一個靠左對齊、一個靠右對齊避免重疊
-    let curShift = '-50%', note = '';
-    if (cost > 0) {
-      const out = cost < lo || cost > hi;
-      const near = Math.abs(X(cost) - X(cur)) < 16;
-      const costLeft = cost <= cur;
-      if (near) curShift = costLeft ? '0%' : '-100%';
-      const cShift = near ? (costLeft ? '-100%' : '0%') : X(cost) < 6 ? '0%' : X(cost) > 94 ? '-100%' : '-50%';
-      if (out) note = `你的均價 ${f(cost)} 在尺的範圍外（${cost < lo ? '低於' : '高於'}顯示區間）`;
-      else html += pt(cost, 'cost', 'up', '你的均價', '', cShift);
-    }
-    html += pt(cur, 'cur', 'up', '現價', '', curShift);
+    const lab = (p, pos) => {
+      const num = `<strong class="num">${p.text || f(p.v)}</strong>`, l = `<small>${p.label}</small>`, sub = p.sub ? `<em>${p.sub}</em>` : '';
+      const tick = p.noTick ? '' : `<div class="tk ${p.cls}" style="left:${X(p.v)}%"></div>`;
+      return `${tick}<div class="pt ${pos} ${p.cls} l${p.lvl}" style="left:${X(p.v)}%;transform:translateX(${p.shift})">${pos === 'up' ? l + num + sub : num + l + sub}</div>`;
+    };
+    up.forEach(p => { html += lab(p, 'up'); });
+    dn.forEach(p => { html += lab(p, 'dn'); });
     el.innerHTML = html;
+    el.classList.toggle('two-up', up.some(p => p.lvl));
+    el.classList.toggle('two-dn', dn.some(p => p.lvl));
+
     const n = document.getElementById('oa-ruler-note');
-    if (n) n.textContent = [note, `近 20 日支撐 ${f(support)}、壓力 ${f(resistance)}`, isLong ? '長線：基本面未變則不必機械式停損' : '短線：嚴格執行停損'].filter(Boolean).join('　·　');
+    if (n) {
+      const pz = v => `${Math.abs((cur / v - 1) * 100).toFixed(1)}%`;
+      const where = cur > zone[1] ? `現價高於進場區間 ${pz(zone[1])}` : cur < zone[0] ? `現價低於進場區間 ${pz(zone[0])}` : '現價在進場區間內';
+      const parts = [`${where}（20 日均線 ${f(ma20)}）`];
+      if (defense > 0 && cur < defense) parts.push(`已跌破防守價 ${f(defense)}`);
+      if (held && resistance > 0) parts.push(`近 20 日支撐 ${f(support)}、壓力 ${f(resistance)}`);
+      n.textContent = parts.join('　·　');
+    }
   },
 
   _updateSellEngine(ind) {

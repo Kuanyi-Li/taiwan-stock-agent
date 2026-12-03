@@ -1844,3 +1844,21 @@ body .market-switch-btn.active { background: none; color: #000; }
 .lg-stop.stop { border-color: var(--green-l); color: var(--green-l); }
 .lg-stop.profit.take { border-color: var(--red-l); color: var(--red-l); }
 .oa-lossoff.profit.take { color: var(--red-l); border-left-color: var(--red-l); }
+
+/* 價位尺：固定依據的價位（停損／停利依均價，防守價／進場區間依技術面） */
+.oa-ruler { height: 124px; }
+.oa-ruler.two-up { height: 154px; } .oa-ruler.two-dn { height: 168px; }
+.oa-ruler.two-up.two-dn { height: 198px; }
+.oa-ruler .line { top: 54px; } .oa-ruler.two-up .line { top: 84px; }
+.oa-ruler > i { top: 49px; } .oa-ruler.two-up > i { top: 79px; }
+.oa-ruler .zone { top: 52px; } .oa-ruler.two-up .zone { top: 82px; }
+.oa-ruler .tk { top: 42px; } .oa-ruler.two-up .tk { top: 72px; }
+.oa-ruler .pt.up.l0 { top: 0; } .oa-ruler.two-up .pt.up.l0 { top: 30px; } .oa-ruler.two-up .pt.up.l1 { top: 0; }
+.oa-ruler .pt.dn.l0 { top: 68px; } .oa-ruler.two-up .pt.dn.l0 { top: 98px; }
+.oa-ruler .pt.dn.l1 { top: 112px; } .oa-ruler.two-up .pt.dn.l1 { top: 142px; }
+.oa-ruler .pt.up.l1 small { display: inline; margin-right: 6px; } .oa-ruler .pt.up.l1 em { display: none; }
+.oa-ruler .tk.stop { background: var(--green-l); } .oa-ruler .pt.stop strong { color: var(--green-l); }
+.oa-ruler .tk.review, .oa-ruler .tk.take { background: var(--gold); } .oa-ruler .pt.review strong, .oa-ruler .pt.take strong { color: var(--gold-l); }
+.oa-ruler .tk.def, .oa-ruler .tk.res { background: #8E8E96; height: 19px; margin-top: 3px; } .oa-ruler .pt.def strong, .oa-ruler .pt.res strong { color: #D9D9DE; }
+.oa-ruler .pt.cur strong { color: #ECECEC; }
+.oa-ruler .pt em { color: #5A5A62; }
