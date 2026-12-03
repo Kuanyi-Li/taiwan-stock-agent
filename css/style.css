@@ -1862,3 +1862,11 @@ body .market-switch-btn.active { background: none; color: #000; }
 .oa-ruler .tk.def, .oa-ruler .tk.res { background: #8E8E96; height: 19px; margin-top: 3px; } .oa-ruler .pt.def strong, .oa-ruler .pt.res strong { color: #D9D9DE; }
 .oa-ruler .pt.cur strong { color: #ECECEC; }
 .oa-ruler .pt em { color: #5A5A62; }
+
+/* 移動停利：達停利線後依趨勢 */
+.lg-stop.profit.up { border-color: var(--red-l); color: var(--red-l); }
+.lg-stop.profit.flat { border-color: var(--gold); color: var(--gold); }
+.lg-stop.profit.down { border-color: var(--green-l); color: var(--green-l); }
+.oa-lossoff.profit.up { color: var(--red-l); border-left-color: var(--red-l); }
+.oa-lossoff.profit.flat { color: var(--gold); border-left-color: var(--gold); }
+.oa-lossoff.profit.down { color: var(--green-l); border-left-color: var(--green-l); }

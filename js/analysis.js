@@ -737,16 +737,24 @@ const ANALYSIS = {
     const lo = document.getElementById('oa-lossoff');
     if (lo) {
       const g = stock?.cost ? (curPrice - stock.cost) / stock.cost * 100 : 0;
-      const st = SIGNAL.pnlTag(g, isLong ? 'long' : 'short');
+      const st = SIGNAL.pnlTag(g, isLong ? 'long' : 'short', APP.activeSymbol, curPrice, ind);
       lo.style.display = st ? '' : 'none';
-      lo.className = `oa-lossoff ${st ? st.kind + ' ' + st.level : ''}`;
+      lo.className = `oa-lossoff ${st ? st.kind + ' ' + st.level + ' ' + (st.trend || '') : ''}`;
       if (st) {
         const m = v => `${v >= 0 ? '+' : '−'}${Math.abs(v)}%`, gs = `${g >= 0 ? '+' : '−'}${Math.abs(g).toFixed(1)}%`;
         let t;
         if (st.kind === 'stop') t = isLong ? `長線門檻 ${m(SIGNAL.STOP.long.review)} 評估、${m(SIGNAL.STOP.long.stop)} 停損` : `短線門檻 ${m(SIGNAL.STOP.short.stop)}`;
         else t = isLong ? `長線門檻 ${m(SIGNAL.PROFIT.long.review)}` : `短線門檻 ${m(SIGNAL.PROFIT.short.take)}`;
         const head = st.kind === 'stop' ? (st.level === 'stop' ? '已觸及停損線' : '已達停損評估線') : (st.level === 'take' ? '已達停利線' : '已達停利評估線');
-        lo.textContent = `${head}（${gs}，${t}）`;
+        let msg = `${head}（${gs}，${t}）`;
+        // 移動停利：達停利線後依趨勢給判斷
+        if (st.kind === 'profit' && st.trend) {
+          const tl = `${st.trailName} ${st.trail.toLocaleString('en-US')}`;
+          msg = st.trend === 'up' ? `${head}（${gs}），趨勢仍向上，可續抱；改用移動停利，跌破 ${tl} 再出場`
+              : st.trend === 'flat' ? `${head}（${gs}），趨勢轉平，可考慮先了結一半；跌破 ${tl} 再了結其餘`
+              : `${head}（${gs}）且趨勢轉弱${st.brokeTrail ? `（已跌破 ${tl}）` : ''}，建議了結`;
+        }
+        lo.textContent = msg;
       }
     }
 

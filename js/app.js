@@ -552,11 +552,30 @@ const SIGNAL = {
     return gainPct >= this.PROFIT.long.review ? { level: 'review', label: '停利評估', threshold: this.PROFIT.long.review } : null;
   },
   // 損益欄／下單建議要顯示的標籤（停損或停利，最多一個）
-  pnlTag(gainPct, mode = 'long') {
+  // 達停利線時再看趨勢（移動停利）：仍向上 → 續抱、跌破移動停利線 → 出場、其他 → 原標籤
+  pnlTag(gainPct, mode = 'long', code = null, price = null, ind = null) {
     const s = this.stopLevel(gainPct, mode);
     if (s) return { ...s, kind: 'stop' };
     const p = this.profitLevel(gainPct, mode);
-    return p ? { ...p, kind: 'profit' } : null;
+    if (!p) return null;
+    const t = code || ind ? this.profitTrend(code, mode, price, ind) : null;
+    const tag = { ...p, kind: 'profit', ...(t || {}) };
+    if (t?.trend === 'up') tag.label = p.label + '・續抱';
+    if (t?.trend === 'down') tag.label = p.label + '・出場';
+    return tag;
+  },
+  // 移動停利線：短線 20 日均線、長線 60 日均線
+  profitTrend(code, mode = 'long', price = null, indIn = null) {
+    const ind = indIn || (typeof ANALYSIS !== 'undefined' ? ANALYSIS._cache[code]?.ind : null);
+    if (!ind) return null;
+    const trailName = mode === 'short' ? '20 日均線' : '60 日均線';
+    const trail = mode === 'short' ? ind.ma20 : (ind.ma60 || ind.ma20);
+    if (!(trail > 0)) return null;
+    const px = price > 0 ? price : ind.last?.c;
+    let score = 0;
+    try { score = ANALYSIS._calcScore(ind); } catch(e) {}
+    const trend = px < trail || score <= -2 ? 'down' : score >= 2 ? 'up' : 'flat';
+    return { trend, trail: +(+trail).toFixed(trail >= 100 ? 1 : 2), trailName, brokeTrail: px < trail };
   },
   stopLevel(gainPct, mode = 'long') {
     if (!(gainPct < 0)) return null;
@@ -2551,13 +2570,15 @@ const Dashboard = {
       ppEl.textContent = `${pnlPct >= 0 ? '+' : '−'}${Math.abs(pnlPct).toFixed(1)}%` +
         (isUS ? ` ≈${r.pnl >= 0 ? '+' : '−'}${Math.abs(Math.round(r.pnl)).toLocaleString('en-US')}元` : '');
       // 停損／停利標籤：和買賣訊號分開顯示
-      const md = APP.getStockMode(s.code), st = SIGNAL.pnlTag(pnlPct, md);
+      const md = APP.getStockMode(s.code), st = SIGNAL.pnlTag(pnlPct, md, s.code, price);
       if (st) {
         const tag = document.createElement('span');
-        tag.className = `lg-stop ${st.kind} ${st.level}`;
+        tag.className = `lg-stop ${st.kind} ${st.level} ${st.trend || ''}`;
         tag.textContent = st.label;
         const sg = v => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(v % 1 ? 1 : 0)}%`;
-        tag.title = `${st.kind === 'stop' ? '虧損' : '獲利'} ${sg(pnlPct)}，已達${md === 'short' ? '短線' : '長線'}${st.label}線 ${sg(st.threshold)}`;
+        const base = st.kind === 'stop' ? st.label : (st.level === 'take' ? '停利' : '停利評估');
+        tag.title = `${st.kind === 'stop' ? '虧損' : '獲利'} ${sg(pnlPct)}，已達${md === 'short' ? '短線' : '長線'}${base}線 ${sg(st.threshold)}` +
+          (st.trend === 'up' ? `；趨勢仍向上，跌破 ${st.trailName} ${st.trail} 再出場` : st.trend === 'down' ? `；趨勢轉弱${st.brokeTrail ? `（已跌破 ${st.trailName} ${st.trail}）` : ''}` : st.trend === 'flat' ? '；趨勢轉平' : '');
         ppEl.appendChild(tag);
       }
     }
