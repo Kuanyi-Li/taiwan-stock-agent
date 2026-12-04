@@ -1568,7 +1568,8 @@ const HOLIDAYS = {
       const p = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }));
       return !!this.name('US', this._ymd(p.getFullYear(), p.getMonth() + 1, p.getDate()));
     }
-    return !!this.name('TW', this._ymd(now.getFullYear(), now.getMonth() + 1, now.getDate()));
+    const t = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Taipei' }));
+    return !!this.name('TW', this._ymd(t.getFullYear(), t.getMonth() + 1, t.getDate()));
   },
 };
 // 啟動時預載今年與明年（明年表通常 1 月前就會公布，失敗則忽略）
@@ -4749,32 +4750,23 @@ const APP = {
   },
 
   // 判斷台股是否開盤中（09:00–13:30，平日）
-  isTWMarketOpen() {
-    const now = new Date();
-    const h = now.getHours(), m = now.getMinutes();
-    const day = now.getDay();
-    return day >= 1 && day <= 5 && !HOLIDAYS.isHolidayNow('TW')
-      && (h > 9 || (h === 9 && m >= 0))
-      && (h < 13 || (h === 13 && m <= 30));
+  // 交易所當地時間判斷是否開盤（不用電腦的時區、自動處理美國夏令／冬令）
+  //   台股：Asia/Taipei 週一～五 09:00–13:30
+  //   美股：America/New_York 週一～五 09:30–16:00（台灣時間冬令 22:30–05:00、夏令 21:30–04:00）
+  // 舊版用台灣的星期幾判斷美股，所以台灣週六凌晨（美東仍是週五盤中）會被當成週末休市
+  _localClock(tz) {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+    const g = t => parts.find(x => x.type === t)?.value;
+    return { weekday: g('weekday'), mins: (+g('hour') % 24) * 60 + +g('minute') };
   },
-
-  // 判斷美股是否開盤中（台灣時間 21:30–翌日 05:00，平日）
-  isUSMarketOpen() {
-    const now = new Date();
-    const h = now.getHours(), m = now.getMinutes();
-    const day = now.getDay(); // 0=日, 1=一, ..., 5=五, 6=六
-    // 美股夏令：台灣時間 21:30–翌日04:00
-    // 美股冬令：台灣時間 22:30–翌日05:00
-    // 保守估計：21:30–05:00
-    const afterOpen   = h > 21 || (h === 21 && m >= 30);
-    const beforeClose = h < 5  || (h === 5  && m === 0);
-    // 週一凌晨（h<5）對應的是週五晚上已收盤，不算開盤
-    // 週六、週日完全不開
-    if (day === 0 || day === 6) return false; // 週末
-    if (HOLIDAYS.isHolidayNow('US')) return false; // 美股休市日
-    if (day === 1 && beforeClose) return false; // 週一凌晨（週五已收）
-    return afterOpen || beforeClose;
+  _isOpenAt(tz, market, openMin, closeMin) {
+    const { weekday, mins } = this._localClock(tz);
+    if (weekday === 'Sat' || weekday === 'Sun') return false;
+    if (HOLIDAYS.isHolidayNow(market)) return false;
+    return mins >= openMin && mins <= closeMin;
   },
+  isTWMarketOpen() { return this._isOpenAt('Asia/Taipei', 'TW', 9 * 60, 13 * 60 + 30); },
+  isUSMarketOpen() { return this._isOpenAt('America/New_York', 'US', 9 * 60 + 30, 16 * 60); },
 
   // 目前顯示的市場：'TW' or 'US'
   activeMarket: localStorage.getItem('stock-agent-market') || 'TW',
