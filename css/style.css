@@ -1878,3 +1878,7 @@ body .market-switch-btn.active { background: none; color: #000; }
   .ledger .lg-stick2 .lg-code { display: block; min-width: 0; margin: 0 0 2px; font-size: 11px; }
   .ledger .lg-stick2 .lg-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 1.3; word-break: break-word; }
 }
+
+/* 剛新增的持股／自選：金色淡入提示 */
+@keyframes lgNew { from { background: rgba(201,165,92,.22); } to { background: var(--bg-0); } }
+.ledger tr.lg-new td { animation: lgNew 2.4s ease-out; }
