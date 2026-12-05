@@ -1870,3 +1870,11 @@ body .market-switch-btn.active { background: none; color: #000; }
 .oa-lossoff.profit.up { color: var(--red-l); border-left-color: var(--red-l); }
 .oa-lossoff.profit.flat { color: var(--gold); border-left-color: var(--gold); }
 .oa-lossoff.profit.down { color: var(--green-l); border-left-color: var(--green-l); }
+
+/* 手機：固定的「代號／名稱」欄限制寬度。美股英文名稱很長又不換行時，這欄會比螢幕還寬，
+   右邊的欄位滑過去也都被它蓋住，看起來像不能往右拉。改成代號在上、名稱在下，名稱超過兩行就截斷 */
+@media (max-width: 680px) {
+  .ledger .lg-stick2 { width: 112px; min-width: 112px; max-width: 112px; white-space: normal; padding-right: 8px; }
+  .ledger .lg-stick2 .lg-code { display: block; min-width: 0; margin: 0 0 2px; font-size: 11px; }
+  .ledger .lg-stick2 .lg-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 1.3; word-break: break-word; }
+}
