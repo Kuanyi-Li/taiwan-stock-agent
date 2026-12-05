@@ -2355,6 +2355,32 @@ const Dashboard = {
     APP._renderSignalOverview();
   },
 
+  // ── 新增持股／自選：立刻插入這一行並分析，不等整張表重畫 ──
+  // 原本只靠 render() 重畫：自選完全沒觸發重畫；持股則要等「正在跑的那一輪」（所有股票的歷史資料都抓完）
+  // 結束才會補畫，網路慢時看起來像要重新整理才出現
+  showNew(code, isWatch) {
+    const list = isWatch ? APP.watchlist : APP.portfolio;
+    const i = list.findIndex(s => s.code === code);
+    if (i < 0) return;
+    if (isWatch && APP.portfolio.some(s => s.code === code)) return; // 已是持股，不重複列在自選
+    const tr = document.getElementById(`lg-${this._idOf(code)}`);
+    if (tr) { this._updateRowPrice(code); return; } // 已經在表上（例如加碼同一檔）
+    const body = document.querySelector(isWatch ? '#ledger-watch tbody' : '#ledger-hold tbody');
+    if (!body) return;
+    body.querySelector('.lg-empty')?.closest('tr')?.remove();
+    const c = { code, name: list[i].name, i, isWatch };
+    body.insertAdjacentHTML('beforeend', this._rowSkeleton(c, false));
+    const cnt = document.getElementById(isWatch ? 'dash-watch-count' : 'dash-hold-count');
+    if (cnt) cnt.textContent = `${body.querySelectorAll('tr.lg-row').length} 檔`;
+    document.getElementById(`lg-${this._idOf(code)}`)?.classList.add('lg-new');
+    this._loadRow(c).then(() => {
+      this._renderSummary();
+      this._applySort();
+      APP.renderStockList();
+      if (typeof SKY !== 'undefined') SKY.renderSwarm();
+    });
+  },
+
   // ── 大盤指數列 ──
   _indexCodes: [],
   async _renderIndexStrip(list) {
@@ -5790,7 +5816,8 @@ function addStock() {
   const fee = isUS ? 0 : calcFee(cost * shares);
   TRADES.add({ date: date||new Date().toISOString().split('T')[0], code, name, action:'buy', shares, price:cost, fee, market: isUS ? 'US' : 'TW' });
   APP.save(); APP.renderAll(); PIE.render(); closeModal('add-modal');
-  showToast(`已新增 ${name} (${code}) × ${shares}股`);
+  Dashboard.showNew(code, false);
+  showToast(`已新增 ${name} (${code}) × ${shares}股，分析中…`);
   ['m-code','m-name','m-shares','m-cost'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
   DATA.fetchQuote(code).then(q => {
     const s = APP.portfolio.find(x => x.code === code);
@@ -5798,6 +5825,7 @@ function addStock() {
       if (q.price) { s.price = q.price; s.prevClose = q.prevClose; }
       if (q.name && q.name !== code && (s.name === code || !s.name)) s.name = q.name;
       APP.save(); APP.renderAll(); PIE.render();
+      Dashboard._updateRowPrice(code);
     }
   });
 }
@@ -5914,14 +5942,15 @@ function autoFetchStockName(code, targetId) {
 }
 
 function addWatchlist() {
-  const code = document.getElementById('w-code')?.value.trim();
+  const code = document.getElementById('w-code')?.value.trim().toUpperCase();
   let name = document.getElementById('w-name')?.value.trim();
   if (!code) { showToast('請填寫股票代號'); return; }
   if (!name) name = code; // 允許空名稱，用代號暫代
   if (APP.watchlist.find(x => x.code === code)) { showToast('已存在於自選清單'); return; }
-  APP.watchlist.push({ code, name, price:0, prevClose:0 });
+  APP.watchlist.push({ code, name, price:0, prevClose:0, market: APP.activeMarket === 'US' ? 'US' : 'TW' });
   APP.save(); APP.renderWatchlist(); closeModal('watch-modal');
-  showToast(`已加入自選：${name}`);
+  Dashboard.showNew(code, true);
+  showToast(`已加入自選：${name}，分析中…`);
   document.getElementById('w-code').value = '';
   document.getElementById('w-name').value = '';
   DATA.fetchQuote(code).then(q => {
@@ -5931,6 +5960,7 @@ function addWatchlist() {
       if (q.name && q.name !== code && (s.name === code || !s.name)) s.name = q.name;
       APP.save();
       APP.renderWatchlist();
+      Dashboard._updateRowPrice(code);
     }
   });
 }
