@@ -2608,6 +2608,17 @@ const Dashboard = {
           (st.trend === 'up' ? `；趨勢仍向上，跌破 ${st.trailName} ${st.trail} 再出場` : st.trend === 'down' ? `；趨勢轉弱${st.brokeTrail ? `（已跌破 ${st.trailName} ${st.trail}）` : ''}` : st.trend === 'flat' ? '；趨勢轉平' : '');
         ppEl.appendChild(tag);
       }
+      // 手機：同一個標籤也放在固定的名稱欄下方（損益欄在手機上要往右滑很遠才看得到）
+      const nameCell = tr.querySelector('.lg-stick2');
+      if (nameCell) {
+        let mt = nameCell.querySelector('.lg-stop-m');
+        if (st) {
+          if (!mt) { mt = document.createElement('span'); nameCell.appendChild(mt); }
+          mt.className = `lg-stop lg-stop-m ${st.kind} ${st.level} ${st.trend || ''}`;
+          mt.textContent = st.label;
+          mt.title = ppEl.querySelector('.lg-stop')?.title || '';
+        } else mt?.remove();
+      }
     }
     this._updateSignal(code);
   },

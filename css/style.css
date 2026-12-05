@@ -1882,3 +1882,11 @@ body .market-switch-btn.active { background: none; color: #000; }
 /* 剛新增的持股／自選：金色淡入提示 */
 @keyframes lgNew { from { background: rgba(201,165,92,.22); } to { background: var(--bg-0); } }
 .ledger tr.lg-new td { animation: lgNew 2.4s ease-out; }
+
+/* 停損／停利標籤：桌機放損益欄後面；手機改放在固定的名稱欄下方 */
+.lg-stop-m { display: none; }
+@media (max-width: 680px) {
+  .lg-pnlpct .lg-stop { display: none; }
+  .ledger .lg-stick2 .lg-stop-m { display: inline-block; margin: 4px 0 0; font-size: 10px; }
+  .ledger .lg-stick2:has(.lg-stop-m) .lg-name { -webkit-line-clamp: 1; }
+}
