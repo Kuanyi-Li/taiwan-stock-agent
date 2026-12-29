@@ -864,7 +864,11 @@ const SESSION = {
       state = `<b>盤中</b>距收盤 ${this._dur(r.close - r.nowMin)}`;
       pointer = `<i class="sc-ptr" style="top:${(prog * H).toFixed(1)}px"></i><span class="sc-now num" style="top:${(prog * H).toFixed(1)}px">${this._fmt(r.nowMin)}</span>`;
     } else if (r.weekday && r.nowMin < r.open) {
-      state = `<b>開盤前</b>距開盤 ${this._dur(r.open - r.nowMin)}`;
+      const pre = APP.activeMarket === 'US' && APP.usSession() === 'pre';
+      state = `<b>${pre ? '盤前' : '開盤前'}</b>距開盤 ${this._dur(r.open - r.nowMin)}`;
+    } else if (APP.activeMarket === 'US' && APP.usSession() === 'post') {
+      prog = 1;
+      state = `<b>盤後</b>至 ${this._fmt(r.close + 240)} 結束`;
     } else {
       prog = r.weekday && r.nowMin > r.close ? 1 : 0;
       state = r.weekday && r.nowMin > r.close ? '<b>已收盤</b>' : '<b>休市</b>';
@@ -2557,6 +2561,13 @@ const Dashboard = {
       const cls = price > oldP ? 'flash-up' : 'flash-dn';
       priceEl.classList.remove('flash-up', 'flash-dn'); void priceEl.offsetWidth; priceEl.classList.add(cls);
     }
+    // 美股盤前／盤後價：現價下方小字（現價、損益仍用正規盤收盤價）
+    let extEl = priceEl.querySelector('.lg-ext');
+    const ext = (s?.market === 'US' || APP.activeMarket === 'US') ? APP.extLabel(code) : null;
+    if (ext) {
+      if (!extEl) { extEl = document.createElement('small'); priceEl.appendChild(extEl); }
+      extEl.className = `lg-ext ${ext.cls}`; extEl.textContent = ext.text;
+    } else extEl?.remove();
     const chgEl = tr.querySelector('.lg-chg');
     chgEl.className = 'num lg-chg ' + cc;
     chgEl.textContent = `${chg > 0 ? '▲' : chg < 0 ? '▼' : ''} ${Math.abs(chgPct).toFixed(2)}%`;
@@ -4709,6 +4720,7 @@ const APP = {
     if (this.portfolio.length > 0) this.selectStock(this.portfolio[0].code, 0, 'portfolio');
     // ★ 總覽頁為預設首頁，載入完成後渲染
     Dashboard.render();
+    if (['pre', 'post'].includes(this.usSession())) setTimeout(() => this.refreshExtended(), 6000); // 開網站就補上延長盤價格
     // 背景分析所有持股
     setTimeout(() => this._backgroundAnalyzeAll(), 500);
     // ★ 事後驗證過去的預測準確度（背景執行，不卡畫面），之後每小時再檢查一次
@@ -4743,6 +4755,10 @@ const APP = {
       this.refreshTimer = setTimeout(() => {
         const open = this.activeMarket === 'US' ? this.isUSMarketOpen() : this.isTWMarketOpen();
         if (open) this.refreshPrices();
+        else if (this.activeMarket === 'US' && ['pre', 'post'].includes(this.usSession())) {
+          // 盤前／盤後：延長盤報價較少變動，約每 30 秒抓一次
+          if (Date.now() - (this._extAt || 0) > 30000) { this._extAt = Date.now(); this.refreshExtended(); this._updateMarketStatus(); }
+        }
         scheduleRefresh();
       }, delay);
     };
@@ -4804,6 +4820,47 @@ const APP = {
   },
   isTWMarketOpen() { return this._isOpenAt('Asia/Taipei', 'TW', 9 * 60, 13 * 60 + 30); },
   isUSMarketOpen() { return this._isOpenAt('America/New_York', 'US', 9 * 60 + 30, 16 * 60); },
+  // 美股時段（美東時間）：盤前 04:00–09:30、盤中 09:30–16:00、盤後 16:00–20:00，其餘（含夜盤）＝休市
+  usSession() {
+    const { weekday, mins } = this._localClock('America/New_York');
+    if (weekday === 'Sat' || weekday === 'Sun' || HOLIDAYS.isHolidayNow('US')) return 'closed';
+    if (mins >= 240 && mins < 570) return 'pre';
+    if (mins >= 570 && mins <= 960) return 'regular';
+    if (mins > 960 && mins < 1200) return 'post';
+    return 'closed';
+  },
+  // 盤前／盤後：抓延長盤報價，只更新顯示（不改現價與損益）
+  async refreshExtended() {
+    const codes = [...this._usPortfolio, ...this._usWatchlist].map(s => s.code);
+    if (!codes.length) return;
+    await DATA.fetchUSExtended(codes);
+    if (this.activeMarket === 'US') {
+      codes.forEach(c => { try { Dashboard._updateRowPrice(c); } catch(e) {} });
+      this._renderDetailExt();
+    }
+  },
+  // 非盤中時的狀態字：美股盤前／盤後時顯示「盤前」「盤後」，其他顯示「休市」
+  closedWord() {
+    if (this.activeMarket !== 'US') return '休市';
+    const ss = this.usSession();
+    return ss === 'pre' ? '盤前' : ss === 'post' ? '盤後' : '休市';
+  },
+  // 延長盤顯示文字（只有美股、且不在正規盤中時）
+  extLabel(code) {
+    const e = DATA.extStore[code];
+    if (!e || this.usSession() === 'regular' || Date.now() - e.ts > 20 * 3600e3) return null;
+    return { text: `${e.session === 'pre' ? '盤前' : '盤後'} ${e.price.toFixed(2)} ${e.chgPct >= 0 ? '+' : '−'}${Math.abs(e.chgPct).toFixed(2)}%`, cls: chgColorClass(e.chgPct) };
+  },
+  _renderDetailExt() {
+    const chg = document.getElementById('chart-change');
+    if (!chg) return;
+    let el = document.getElementById('chart-ext');
+    const lab = this.activeSymbol ? this.extLabel(this.activeSymbol) : null;
+    if (!lab) { el?.remove(); return; }
+    if (!el) { el = document.createElement('span'); el.id = 'chart-ext'; chg.after(el); }
+    el.className = `chart-ext num ${lab.cls}`;
+    el.textContent = lab.text;
+  },
 
   // 目前顯示的市場：'TW' or 'US'
   activeMarket: localStorage.getItem('stock-agent-market') || 'TW',
@@ -4864,6 +4921,7 @@ const APP = {
     const marketOpen = this.activeMarket === 'US' ? usOpen : twOpen;
     let label = '休市';
     if (marketOpen) label = this.activeMarket === 'US' ? '美股盤中' : '開盤中';
+    else if (this.activeMarket === 'US') { const ss = this.usSession(); if (ss === 'pre') label = '盤前'; else if (ss === 'post') label = '盤後'; }
     // 台股 badge
     const el = document.getElementById('mkt-status');
     if (el) { el.textContent = label; el.className = marketOpen ? 'badge open' : 'badge closed'; }
@@ -4931,9 +4989,9 @@ const APP = {
           const todayWeekday = new Date().getDay() >= 1 && new Date().getDay() <= 5;
           const showChg = isOpen || (!isUS && todayWeekday);
           if (!showChg) {
-            changeEl.textContent = '+0.00 (休市)'; changeEl.className = 'chart-change neutral';
+            changeEl.textContent = `+0.00 (${APP.closedWord()})`; changeEl.className = 'chart-change neutral';
           } else if (Math.abs(chg) < 0.01) {
-            changeEl.textContent = isOpen ? '+0.00 (待成交)' : '+0.00 (休市)'; changeEl.className = 'chart-change neutral';
+            changeEl.textContent = isOpen ? '+0.00 (待成交)' : `+0.00 (${APP.closedWord()})`; changeEl.className = 'chart-change neutral';
           } else {
             changeEl.textContent = `${chg>=0?'+':''}${chg.toFixed(2)} (${chgPct>=0?'+':''}${chgPct.toFixed(2)}%)`;
             changeEl.className = 'chart-change ' + (chg >= 0 ? 'up-color' : 'dn-color');
@@ -5267,15 +5325,16 @@ const APP = {
       const todayWeekday = new Date().getDay() >= 1 && new Date().getDay() <= 5;
       const showChg = isMarketOpen || (s.market !== 'US' && todayWeekday);
       if (!showChg) {
-        changeEl.textContent = '+0.00 (休市)';
+        changeEl.textContent = `+0.00 (${APP.closedWord()})`;
         changeEl.className = 'chart-change neutral';
       } else if (price > 0 && Math.abs(chg) < 0.01) {
-        changeEl.textContent = isMarketOpen ? '+0.00 (待成交)' : '+0.00 (休市)';
+        changeEl.textContent = isMarketOpen ? '+0.00 (待成交)' : `+0.00 (${APP.closedWord()})`;
         changeEl.className = 'chart-change neutral';
       } else {
         changeEl.textContent = price > 0 ? `${chg>=0?'+':''}${chg.toFixed(2)} (${chgPct>=0?'+':''}${chgPct.toFixed(2)}%)` : '';
         changeEl.className = 'chart-change ' + (chg >= 0 ? 'up-color' : 'dn-color');
       }
+      this._renderDetailExt(); // 美股盤前／盤後價
     }
 
     // ★ 問題1: 立刻更新 active 樣式，不重建整個清單
@@ -5345,7 +5404,7 @@ const APP = {
       const changeEl = document.getElementById('chart-change');
       if (changeEl) {
         if (Math.abs(chg) < 0.01) {
-          changeEl.textContent = '+0.00 (休市)';
+          changeEl.textContent = `+0.00 (${APP.closedWord()})`;
           changeEl.className = 'chart-change neutral';
         } else {
           changeEl.textContent = `${chg>=0?'+':''}${chg.toFixed(2)} (${chgPct>=0?'+':''}${chgPct.toFixed(2)}%)`;
