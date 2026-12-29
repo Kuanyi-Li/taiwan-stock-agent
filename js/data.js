@@ -665,6 +665,34 @@ const DATA = {
     }
   },
 
+  // ── 美股盤前／盤後報價（Yahoo spark includePrePost）────
+  // 只記錄延長盤的最後一筆，不覆蓋 priceStore（現價、損益、訊號仍用正規盤收盤價）
+  // 夜盤（美東 20:00–04:00）免費來源沒有資料
+  extStore: {}, // code → { price, base, chgPct, ts, session: 'pre'|'post' }
+  async fetchUSExtended(codes) {
+    codes = [...new Set(codes)].filter(c => this.isUSCode(c));
+    for (let i = 0; i < codes.length; i += 20) {
+      const batch = codes.slice(i, i + 20);
+      try {
+        const res = await this._fetch(`https://query2.finance.yahoo.com/v7/finance/spark?symbols=${batch.join(',')}&range=1d&interval=5m&includePrePost=true&_=${Date.now()}`);
+        const results = (await res.json())?.spark?.result ?? [];
+        results.forEach(item => {
+          const r = item?.response?.[0], meta = r?.meta, ts = r?.timestamp, cl = r?.indicators?.quote?.[0]?.close;
+          if (!meta?.regularMarketPrice || !ts?.length || !cl) return;
+          let k = cl.length - 1;
+          while (k >= 0 && cl[k] == null) k--;
+          if (k < 0) return;
+          const t = ts[k], p = cl[k], per = meta.currentTradingPeriod || {};
+          const inP = x => x && t >= x.start && t < x.end;
+          const session = inP(per.pre) ? 'pre' : inP(per.post) ? 'post' : null;
+          if (!session) { delete this.extStore[item.symbol]; return; }
+          const base = meta.regularMarketPrice; // 盤前＝前一個交易日收盤、盤後＝今天收盤
+          this.extStore[item.symbol] = { price: +p.toFixed(2), base, chgPct: base ? (p / base - 1) * 100 : 0, ts: t * 1000, session };
+        });
+      } catch(e) { console.warn('[DATA] US extended hours failed:', e.message); }
+    }
+  },
+
   // ── 主要更新入口 ──────────────────────────────────────
   async batchUpdate(codes) {
     if (!codes?.length) return;
