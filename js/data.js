@@ -436,6 +436,7 @@ const DATA = {
         const priceRaw  = item.z && item.z !== '-' ? parseFloat(item.z) : null;
         const prevClose = parseFloat(item.y) || 0;
         const exSource = item.ex === 'otc' ? 'tpex' : 'twse'; // 記錄實際是從哪個市場查到的
+        this._noteTrial(item);
 
         if (priceRaw === null) {
           // z='-'，加入待補清單
@@ -668,6 +669,24 @@ const DATA = {
   // ── 美股盤前／盤後報價（Yahoo spark includePrePost）────
   // 只記錄延長盤的最後一筆，不覆蓋 priceStore（現價、損益、訊號仍用正規盤收盤價）
   // 夜盤（美東 20:00–04:00）免費來源沒有資料
+  // 台股試撮（08:30–09:00）：MIS 回傳 ts='1' 時，pz＝試算撮合價、ps＝試撮量、z='-'
+  _noteTrial(item) {
+    const code = item?.c; if (!code) return;
+    const p = parseFloat(item.pz), y = parseFloat(item.y);
+    if (item.ts === '1' && p > 0 && y > 0) {
+      this.extStore[code] = { price: p, base: y, chgPct: (p / y - 1) * 100, ts: +item.tlong || Date.now(), session: 'trial' };
+    } else if (this.extStore[code]?.session === 'trial') delete this.extStore[code];
+  },
+  async fetchTWTrial(codes) {
+    codes = [...new Set(codes)].filter(c => !this.isUSCode(c));
+    for (let i = 0; i < codes.length; i += 40) {
+      const exCh = codes.slice(i, i + 40).map(c => `tse_${c}.tw%7Cotc_${c}.tw`).join('%7C');
+      try {
+        const res = await this._fetch(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=${exCh}&json=1&delay=0&_=${Date.now()}`);
+        ((await res.json())?.msgArray ?? []).forEach(item => this._noteTrial(item));
+      } catch(e) { console.warn('[DATA] TW trial match failed:', e.message); }
+    }
+  },
   extStore: {}, // code → { price, base, chgPct, ts, session: 'pre'|'post' }
   async fetchUSExtended(codes) {
     codes = [...new Set(codes)].filter(c => this.isUSCode(c));
