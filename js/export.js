@@ -7,6 +7,7 @@
 // 1. 全程封鎖 JSONBin 上傳（只封這個分頁，其他分頁照常同步）
 // 2. 開頁後等 15 秒才開始（避開 SYNC 前 12 秒的保護期）
 // 3. 結束時把市場設定、最後選的股票還原成匯出前的樣子
+// 4. 開始前先從 JSONBin 下載最新持倉，結果記在 JSON 的 cloudSync 欄位
 (function () {
   if (location.hash !== '#export') return;
 
@@ -72,6 +73,30 @@
     return txt(c);
   }
 
+  // 先從 JSONBin 下載最新持倉（等同按一次雲端「下載」），失敗就照舊用本機資料
+  async function cloudDownload() {
+    const { apiKey, binId } = SYNC.getConfig();
+    if (!apiKey || !binId) return { ok: false, error: '未設定 API Key 或 Bin ID' };
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      const res = await fetch(`${SYNC.API_BASE}/b/${binId}/latest`, {
+        headers: { 'X-Master-Key': apiKey },
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      const data = (await res.json()).record;
+      if (!data?.portfolio) return { ok: false, error: '雲端資料沒有持股' };
+      SYNC._unpack(data);
+      try { APP.renderAll(); } catch (e) {}
+      try { if (typeof GOALS !== 'undefined') GOALS.updateDashboard(); } catch (e) {}
+      return { ok: true, syncedAt: data.syncedAt || null };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  }
+
   async function exportMarket(mkt) {
     APP.switchMarket(mkt);
     await APP.refreshPrices(true);
@@ -118,6 +143,8 @@
     document.title = '匯出中… 股票 Agent';
     const now = new Date();
     const out = { exportedAt: now.toISOString(), markets: {} };
+    out.cloudSync = await cloudDownload();
+    console.log('[EXPORT] 雲端下載', out.cloudSync);
     try {
       for (const mkt of ['TW', 'US']) out.markets[mkt] = await exportMarket(mkt);
       out.goal = byId('goal-panel');
